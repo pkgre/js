@@ -17,10 +17,36 @@ archive_sha1=003edfeff6cd091e308cba2daaf737ad843cf073
 archive_sha256=07e3bbe05bffd0994601324a6519621dd93c6990e9350b04019c8366942207e3
 archive_integrity='sha512-bRuXdwAzbk7TSAcL11WeveyAnUf+VKQdmtkq60GnF83Ofc3piXia7ALSTWQX5+DSMBmKILghh3B2pd1hWNjkjg=='
 catalog_sha256=b92834fb5571e00c01c389f776ba1e4749ab11be8b64f7ee5beaa8a34507fafc
+sums_sha256=6e2eba5b9eed46718285c4c3df44acb4795d0ae2d6d882a9518e9d418aa7cc6a
 evidence_time=2026-08-25T23:27:24.000Z
 archive="$release/archives/$archive_sha256.tgz"
+sums="$release/SHA256SUMS"
+path_rule='[A-Za-z0-9@._~-]+(/[A-Za-z0-9@._~-]+)*'
+sums_line_rule="^[0-9a-f]{64}  ${path_rule}$"
 
 [[ -d "$release" && ! -L "$release" ]]
+# Pin SHA256SUMS itself and require GNU lines only: the inventory and
+# sha256sum --check would otherwise read different lines of a changed file.
+if [[ "$(sha256sum -- "$sums" | cut -d' ' -f1)" != "$sums_sha256" ]]; then
+  printf 'bootstrap SHA256SUMS differs from its pinned hash: %s\n' "$sums" >&2
+  exit 1
+fi
+if [[ "$(tail -c 1 -- "$sums" | wc -l)" -ne 1 ]]; then
+  printf 'bootstrap SHA256SUMS does not end with a newline: %s\n' "$sums" >&2
+  exit 1
+fi
+while IFS= read -r line; do
+  if [[ ! "$line" =~ $sums_line_rule ]]; then
+    printf 'bootstrap SHA256SUMS line is not GNU form: %q\n' "$line" >&2
+    exit 1
+  fi
+done < "$sums"
+sums_lines="$(wc -l < "$sums")"
+sums_entries="$(sed -n 's/^[0-9a-f]\{64\}  //p' "$sums" | wc -l)"
+if [[ "$sums_lines" -ne "$sums_entries" ]]; then
+  printf 'bootstrap SHA256SUMS has %s lines but %s checksum entries: %s\n' "$sums_lines" "$sums_entries" "$sums" >&2
+  exit 1
+fi
 [[ -d "$source_repo/.git" || -f "$source_repo/.git" ]]
 source_repo="$(cd "$source_repo" && pwd)"
 tmp="$(mktemp -d)"
@@ -33,7 +59,7 @@ trap cleanup EXIT
 
 while IFS= read -r -d '' path; do
   relative="${path#"$release"/}"
-  if [[ ! "$relative" =~ ^[A-Za-z0-9@._~-]+(/[A-Za-z0-9@._~-]+)*$ ]]; then
+  if [[ ! "$relative" =~ ^${path_rule}$ ]]; then
     printf 'invalid bootstrap path: %q\n' "$relative" >&2
     exit 1
   fi
