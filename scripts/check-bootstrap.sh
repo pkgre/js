@@ -80,17 +80,17 @@ if [[ "$sums_last_byte" -ne 1 ]]; then
   exit 1
 fi
 sums_grep=0
-sums_bad_line="$(LC_ALL=C grep -n -m 1 -v -x -E -e "$sums_line_rule" "$sums" | cut -d: -f1)" || sums_grep=$?
+sums_bad_line="$(LC_ALL=C grep -n -m 1 -v -x -E -e "$sums_line_rule" < "$sums")" || sums_grep=$?
 if (( sums_grep > 1 )); then
   printf 'bootstrap SHA256SUMS cannot be read: %s\n' "$sums" >&2
   exit 1
 fi
 if (( sums_grep == 0 )); then
-  printf 'bootstrap SHA256SUMS line %s is not GNU form: %s\n' "$sums_bad_line" "$sums" >&2
+  printf 'bootstrap SHA256SUMS line %s is not GNU form: %s\n' "${sums_bad_line%%:*}" "$sums" >&2
   exit 1
 fi
 sums_lines="$(wc -l < "$sums")"
-sums_entries="$(LC_ALL=C sed -n 's/^[0-9a-f]\{64\}  //p' "$sums" | wc -l)"
+sums_entries="$(LC_ALL=C sed -n 's/^[0-9a-f]\{64\}  //p' < "$sums" | wc -l)"
 if [[ "$sums_lines" -ne "$sums_entries" ]]; then
   printf 'bootstrap SHA256SUMS has %s lines but %s checksum entries: %s\n' "$sums_lines" "$sums_entries" "$sums" >&2
   exit 1
@@ -126,7 +126,7 @@ while IFS= read -r -d '' path; do
   fi
 done < <(find "$release" -mindepth 1 -print0)
 actual_files="$(find "$release" -type f -printf '%P\n' | LC_ALL=C sort)"
-expected_files="$({ printf '%s\n' SHA256SUMS; LC_ALL=C sed -n 's/^[0-9a-f]\{64\}  //p' "$release/SHA256SUMS"; } | LC_ALL=C sort)"
+expected_files="$({ printf '%s\n' SHA256SUMS; LC_ALL=C sed -n 's/^[0-9a-f]\{64\}  //p' < "$sums"; } | LC_ALL=C sort)"
 if [[ "$actual_files" != "$expected_files" ]]; then
   echo 'bootstrap file inventory differs from SHA256SUMS' >&2
   diff -u <(printf '%s\n' "$expected_files") <(printf '%s\n' "$actual_files") >&2 || true
