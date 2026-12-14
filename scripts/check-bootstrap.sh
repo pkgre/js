@@ -17,10 +17,84 @@ archive_sha1=003edfeff6cd091e308cba2daaf737ad843cf073
 archive_sha256=07e3bbe05bffd0994601324a6519621dd93c6990e9350b04019c8366942207e3
 archive_integrity='sha512-bRuXdwAzbk7TSAcL11WeveyAnUf+VKQdmtkq60GnF83Ofc3piXia7ALSTWQX5+DSMBmKILghh3B2pd1hWNjkjg=='
 catalog_sha256=b92834fb5571e00c01c389f776ba1e4749ab11be8b64f7ee5beaa8a34507fafc
+sums_sha256=6e2eba5b9eed46718285c4c3df44acb4795d0ae2d6d882a9518e9d418aa7cc6a
+sums_max_bytes=8192
 evidence_time=2026-08-25T23:27:24.000Z
 archive="$release/archives/$archive_sha256.tgz"
+sums="$release/SHA256SUMS"
+# A component of a bootstrap path: the allowed bytes, but never `.` or `..`.
+path_component='(\.*[A-Za-z0-9@_~-][A-Za-z0-9@._~-]*|\.{3,})'
+path_rule="${path_component}(/${path_component})*"
+sums_line_rule="[0-9a-f]{64}  ${path_rule}"
 
-[[ -d "$release" && ! -L "$release" ]]
+for directory in "$catalog_repo/bootstrap" "$release"; do
+  if [[ -L "$directory" ]]; then
+    printf 'bootstrap directory is a symbolic link: %s\n' "$directory" >&2
+    exit 1
+  fi
+  if [[ ! -d "$directory" ]]; then
+    printf 'bootstrap directory is not a directory: %s\n' "$directory" >&2
+    exit 1
+  fi
+done
+if [[ -L "$sums" ]]; then
+  printf 'bootstrap SHA256SUMS is a symbolic link: %s\n' "$sums" >&2
+  exit 1
+fi
+if [[ ! -f "$sums" ]]; then
+  printf 'bootstrap SHA256SUMS is not a regular file: %s\n' "$sums" >&2
+  exit 1
+fi
+if ! sums_size="$(stat -c '%s' -- "$sums")"; then
+  printf 'bootstrap SHA256SUMS cannot be read: %s\n' "$sums" >&2
+  exit 1
+fi
+if [[ "$sums_size" -gt "$sums_max_bytes" ]]; then
+  printf 'bootstrap SHA256SUMS is longer than %s bytes: %s\n' "$sums_max_bytes" "$sums" >&2
+  exit 1
+fi
+# The pin hashes the bytes through standard input, so no filename escaping
+# applies; the form checks read the same bytes in the C locale.
+if ! sums_digest="$(sha256sum < "$sums")"; then
+  printf 'bootstrap SHA256SUMS cannot be hashed: %s\n' "$sums" >&2
+  exit 1
+fi
+if [[ "${sums_digest%% *}" != "$sums_sha256" ]]; then
+  printf 'bootstrap SHA256SUMS differs from its pinned hash: %s\n' "$sums" >&2
+  exit 1
+fi
+if ! sums_nuls="$(LC_ALL=C tr -cd '\0' < "$sums" | wc -c)"; then
+  printf 'bootstrap SHA256SUMS cannot be read: %s\n' "$sums" >&2
+  exit 1
+fi
+if [[ "$sums_nuls" -ne 0 ]]; then
+  printf 'bootstrap SHA256SUMS contains a NUL byte: %s\n' "$sums" >&2
+  exit 1
+fi
+if ! sums_last_byte="$(tail -c 1 -- "$sums" | wc -l)"; then
+  printf 'bootstrap SHA256SUMS cannot be read: %s\n' "$sums" >&2
+  exit 1
+fi
+if [[ "$sums_last_byte" -ne 1 ]]; then
+  printf 'bootstrap SHA256SUMS does not end with a newline: %s\n' "$sums" >&2
+  exit 1
+fi
+sums_grep=0
+sums_bad_line="$(LC_ALL=C grep -n -m 1 -v -x -E -e "$sums_line_rule" < "$sums")" || sums_grep=$?
+if (( sums_grep > 1 )); then
+  printf 'bootstrap SHA256SUMS cannot be read: %s\n' "$sums" >&2
+  exit 1
+fi
+if (( sums_grep == 0 )); then
+  printf 'bootstrap SHA256SUMS line %s is not GNU form: %s\n' "${sums_bad_line%%:*}" "$sums" >&2
+  exit 1
+fi
+sums_lines="$(wc -l < "$sums")"
+sums_entries="$(LC_ALL=C sed -n 's/^[0-9a-f]\{64\}  //p' < "$sums" | wc -l)"
+if [[ "$sums_lines" -ne "$sums_entries" ]]; then
+  printf 'bootstrap SHA256SUMS has %s lines but %s checksum entries: %s\n' "$sums_lines" "$sums_entries" "$sums" >&2
+  exit 1
+fi
 [[ -d "$source_repo/.git" || -f "$source_repo/.git" ]]
 source_repo="$(cd "$source_repo" && pwd)"
 tmp="$(mktemp -d)"
@@ -33,7 +107,7 @@ trap cleanup EXIT
 
 while IFS= read -r -d '' path; do
   relative="${path#"$release"/}"
-  if [[ ! "$relative" =~ ^[A-Za-z0-9@._~-]+(/[A-Za-z0-9@._~-]+)*$ ]]; then
+  if ! printf '%s\0' "$relative" | LC_ALL=C grep -qzxE -e "$path_rule"; then
     printf 'invalid bootstrap path: %q\n' "$relative" >&2
     exit 1
   fi
@@ -52,7 +126,7 @@ while IFS= read -r -d '' path; do
   fi
 done < <(find "$release" -mindepth 1 -print0)
 actual_files="$(find "$release" -type f -printf '%P\n' | LC_ALL=C sort)"
-expected_files="$({ printf '%s\n' SHA256SUMS; sed -n 's/^[0-9a-f]\{64\}  //p' "$release/SHA256SUMS"; } | LC_ALL=C sort)"
+expected_files="$({ printf '%s\n' SHA256SUMS; LC_ALL=C sed -n 's/^[0-9a-f]\{64\}  //p' < "$sums"; } | LC_ALL=C sort)"
 if [[ "$actual_files" != "$expected_files" ]]; then
   echo 'bootstrap file inventory differs from SHA256SUMS' >&2
   diff -u <(printf '%s\n' "$expected_files") <(printf '%s\n' "$actual_files") >&2 || true
