@@ -96,13 +96,13 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: pkgre/pkgre
-          ref: 99c0b3086a68186150f9d59c56fedf061ba3e114
+          ref: 0eab4ccd41810da822471ea9a7ce1bbac111a535
           fetch-depth: 0
           path: tooling
           persist-credentials: false
       - name: Require the pin on pkgre/pkgre main
         env:
-          PIN: 99c0b3086a68186150f9d59c56fedf061ba3e114
+          PIN: 0eab4ccd41810da822471ea9a7ce1bbac111a535
         run: |
           base="$(git -C tooling rev-parse --verify refs/remotes/origin/main)" || {
             echo 'the pinned indexer has no origin/main' >&2
@@ -123,6 +123,11 @@ jobs:
         run: ./main/scripts/fetch-candidate.sh
       - name: Check the served catalog and archives
         run: ./result/bin/pkgre-js check candidate/bootstrap/js-v0.1.0/catalog.json candidate/bootstrap/js-v0.1.0/archives
+      - name: Check the transition from main's catalog
+        run: |
+          # main is checked out at the commit of this run, so this compares the
+          # pull request with the accepted state, as the serving origin does
+          ./result/bin/pkgre-js check-transition main/bootstrap/js-v0.1.0/catalog.json candidate/bootstrap/js-v0.1.0/catalog.json
   catalog-checks:
     name: Catalog checks
     needs: [bootstrap, served-catalog]
